@@ -12,6 +12,15 @@ export default class TSConfigIbexaGenerator {
 
     static CONFIG_SETUPS_AGGREGATOR_FILE_PATH = './var/encore/ibexa.config.setup.js';
 
+    // Vendor namespaces the bundles are installed under, in order of preference. Exponential installs
+    // its forks of the Ibexa packages under vendor/se7enxweb; upstream installs use vendor/ibexa. When a
+    // package exists in both (vendor/ibexa/<name> kept as a link to vendor/se7enxweb/<name>), the
+    // vendor/se7enxweb copy is used and the vendor/ibexa one is left out, so no file is read twice.
+    static VENDOR_NAMESPACES = ['se7enxweb', 'ibexa'];
+
+    // The namespace the upstream assets packages (ibexa/admin-ui-assets, ibexa/headless-assets) install under.
+    static UPSTREAM_VENDOR_NAMESPACE = 'ibexa';
+
     constructor({
         useRelativePaths,
         projectRootDir,
@@ -81,7 +90,7 @@ export default class TSConfigIbexaGenerator {
             return;
         }
 
-        if (!fs.existsSync(this.getIbexaVendorPath('', true))) {
+        if (this.getExistingVendorNamespaces().length === 0) {
             // eslint-disable-next-line no-console
             console.log('\x1b[33m%s\x1b[0m', 'Installing dependencies...');
             TSConfigIbexaGenerator.runComposerCommand('composer install');
@@ -102,7 +111,8 @@ export default class TSConfigIbexaGenerator {
 
         const cacheDir = path.join(this.rootDir, 'node_modules', '.cache', 'ibexa-ts-config');
         const projectDir = path.join(cacheDir, 'assets');
-        const getVendorPath = (name) => this.getIbexaVendorPath(name.replace('ibexa/', ''), true);
+        const getVendorPath = (name) =>
+            this.getIbexaVendorPath(name.replace('ibexa/', ''), true, TSConfigIbexaGenerator.UPSTREAM_VENDOR_NAMESPACE);
         const checkIsManaged = (vendorPath) => !fs.existsSync(vendorPath) || fs.realpathSync(vendorPath).startsWith(cacheDir);
         const repositories = (composerContent.repositories ?? []).filter((repository) => repository.type !== 'path');
         const packages = this.getAssetsPackageNames(composerContent, repositories).filter(
@@ -121,10 +131,23 @@ export default class TSConfigIbexaGenerator {
         });
     }
 
+    // True when the Exponential fork of an upstream package (se7enxweb/<name> for ibexa/<name>) is
+    // installed or is the bundle itself: the upstream package is then never fetched.
+    hasExponentialFork = (composerContent, upstreamName) => {
+        const forkName = upstreamName.replace(/^ibexa\//, 'se7enxweb/');
+
+        return composerContent.name === forkName || fs.existsSync(this.getIbexaVendorPath(forkName.replace('se7enxweb/', ''), true, 'se7enxweb'));
+    };
+
     getAssetsPackageNames = (composerContent, repositories) => {
-        const packageNames = ['ibexa/admin-ui-assets'];
+        const withoutForks = (names) => names.filter((name) => !this.hasExponentialFork(composerContent, name));
+        const packageNames = withoutForks(['ibexa/admin-ui-assets']);
 
         if (composerContent.license !== 'proprietary') {
+            return packageNames;
+        }
+
+        if (this.hasExponentialFork(composerContent, 'ibexa/headless-assets')) {
             return packageNames;
         }
 
@@ -168,7 +191,7 @@ export default class TSConfigIbexaGenerator {
         }
     }
 
-    getIbexaVendorPath = (filename, fullPath = false) => {
+    getVendorDir = () => {
         const composerFilepath = path.join(this.rootDir, 'composer.json');
         let composerContent;
 
@@ -178,8 +201,40 @@ export default class TSConfigIbexaGenerator {
             throw new Error(`Could not read or parse "${composerFilepath}": ${error.message}`);
         }
 
-        const vendorDir = composerContent.config?.['vendor-dir'] || 'vendor';
-        const relativePath = path.posix.join(vendorDir, 'ibexa', filename);
+        return composerContent.config?.['vendor-dir'] || 'vendor';
+    };
+
+    getVendorNamespaceDir = (namespace) => path.resolve(this.rootDir, this.getVendorDir(), namespace);
+
+    // The namespaces of VENDOR_NAMESPACES that exist in the vendor directory, in order of preference.
+    getExistingVendorNamespaces = () => TSConfigIbexaGenerator.VENDOR_NAMESPACES.filter(
+        (namespace) => fs.existsSync(this.getVendorNamespaceDir(namespace)),
+    );
+
+    // The namespaces to read, in order of preference; vendor/ibexa when none exists yet, as upstream does.
+    getVendorNamespaces = () => {
+        const namespaces = this.getExistingVendorNamespaces();
+
+        return namespaces.length > 0 ? namespaces : [TSConfigIbexaGenerator.UPSTREAM_VENDOR_NAMESPACE];
+    };
+
+    // Package directories of a namespace that a preferred namespace also has (for example vendor/ibexa/admin-ui
+    // next to vendor/se7enxweb/admin-ui): they are left out, the preferred copy is used instead.
+    getShadowedPackages = (namespace) => {
+        const namespaces = this.getVendorNamespaces();
+        const preferred = namespaces.slice(0, namespaces.indexOf(namespace));
+        const listPackages = (ns) => {
+            const dir = this.getVendorNamespaceDir(ns);
+
+            return fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => !name.startsWith('.')) : [];
+        };
+        const preferredPackages = new Set(preferred.flatMap(listPackages));
+
+        return listPackages(namespace).filter((name) => preferredPackages.has(name)).toSorted();
+    };
+
+    getIbexaVendorPath = (filename, fullPath = false, namespace = this.getVendorNamespaces()[0]) => {
+        const relativePath = path.posix.join(this.getVendorDir(), namespace, filename);
 
         if (fullPath) {
             return TSConfigIbexaGenerator.toPosixPath(path.resolve(this.rootDir, relativePath));
@@ -187,6 +242,28 @@ export default class TSConfigIbexaGenerator {
 
         return relativePath;
     }
+
+    // One path per vendor namespace, in order of preference.
+    getVendorPaths = (filename, fullPath = false) => this.getVendorNamespaces().map(
+        (namespace) => this.getIbexaVendorPath(filename, fullPath, namespace),
+    );
+
+    // Globs the pattern in every vendor namespace and returns one sorted list per namespace, in order of
+    // preference, without the packages a preferred namespace already has.
+    globVendorsByNamespace = (pattern) => this.getVendorNamespaces().map((namespace) => {
+        const ignore = this.getShadowedPackages(namespace).map(
+            (name) => `${this.getIbexaVendorPath(name, true, namespace)}/**`,
+        );
+
+        return globSync(this.getIbexaVendorPath(pattern, true, namespace), { ignore }).toSorted();
+    });
+
+    globVendors = (pattern) => this.globVendorsByNamespace(pattern).flat();
+
+    // Exclude entries for the packages left out by getShadowedPackages().
+    getShadowedExcludes = (getPathFn) => this.getVendorNamespaces().flatMap(
+        (namespace) => this.getShadowedPackages(namespace).map((name) => getPathFn(`${name}/**/*`, namespace)),
+    );
 
     isBundleContext = () => {
         const webpackConfigPath = path.join(process.cwd(), 'webpack.config.js');
@@ -232,10 +309,10 @@ export default class TSConfigIbexaGenerator {
 
             console.warn(
                 '\x1b[33m%s\x1b[0m',
-                `No ${TSConfigIbexaGenerator.CONFIG_SETUPS_AGGREGATOR_FILE_PATH} file found. Searching for all encore config setup files in ibexa bundles...`,
+                `No ${TSConfigIbexaGenerator.CONFIG_SETUPS_AGGREGATOR_FILE_PATH} file found. Searching for all encore config setup files in ${this.getVendorPaths('').join(', ')}...`,
             );
 
-            return resolve(globSync(this.getIbexaVendorPath('*/src/bundle/Resources/encore/ibexa.config.setup.js', true)));
+            return resolve(this.globVendors('*/src/bundle/Resources/encore/ibexa.config.setup.js'));
         }).then((configSetupFiles) => Promise.all(
             configSetupFiles.map(TSConfigIbexaGenerator.getDefaultImportFromFile),
         ));
@@ -311,7 +388,10 @@ export default class TSConfigIbexaGenerator {
     // and so does a bundle vendoring its own runtime (e.g. ibexa/connector-ai-assistant).
     static ASSETS_VENDORS_PATTERN = '*/src/bundle/Resources/public/vendors';
 
-    getAssetsVendorsGlob = (pattern) => globSync(this.getIbexaVendorPath(`${TSConfigIbexaGenerator.ASSETS_VENDORS_PATTERN}/${pattern}`, true)).toSorted();
+    // One sorted list per vendor namespace, in order of preference (vendor/se7enxweb before vendor/ibexa).
+    getAssetsVendorsGlobByNamespace = (pattern) => this.globVendorsByNamespace(`${TSConfigIbexaGenerator.ASSETS_VENDORS_PATTERN}/${pattern}`);
+
+    getAssetsVendorsGlob = (pattern) => this.getAssetsVendorsGlobByNamespace(pattern).flat();
 
     getTypeRoots = () => this.getAssetsVendorsGlob('@types').map((typesDir) => this.getPath(typesDir));
 
@@ -324,7 +404,8 @@ export default class TSConfigIbexaGenerator {
             paths[`${name}/*`] = [`${packagePath}/*`];
         };
 
-        this.getAssetsVendorsGlob('{*,@*/*}/package.json').forEach((packageJsonPath) => {
+        // A later entry overwrites an earlier one, so the preferred namespace is read last.
+        this.getAssetsVendorsGlobByNamespace('{*,@*/*}/package.json').toReversed().flat().forEach((packageJsonPath) => {
             const { name, types, typings } = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'));
 
             if (!name || !(types || typings)) {
@@ -359,16 +440,21 @@ export default class TSConfigIbexaGenerator {
         types: [],
     });
 
-    getGlobalTypesPath = () => this.getPath(this.getIbexaVendorPath('*/src/bundle/Resources/types/**/*.d.ts', true));
+    getGlobalTypesPaths = () => this.getVendorPaths('*/src/bundle/Resources/types/**/*.d.ts', true).map(this.getPath);
 
     generateBundleTSConfigContent = async () => {
         const configFileContent = {
             include: [
                 'src/bundle/**/*.ts',
                 'src/bundle/**/*.tsx',
-                this.getGlobalTypesPath(),
+                ...this.getGlobalTypesPaths(),
             ],
         };
+        const shadowedExcludes = this.getShadowedExcludes((filename, namespace) => this.getPath(this.getIbexaVendorPath(filename, true, namespace)));
+
+        if (shadowedExcludes.length > 0) {
+            configFileContent.exclude = shadowedExcludes;
+        }
 
         if (this.isStandaloneContext()) {
             configFileContent.extends = '@ibexa/ts-config';
@@ -383,13 +469,12 @@ export default class TSConfigIbexaGenerator {
     generateProjectTSConfigContent = async () => {
         const configFileContent = {
             extends: '@ibexa/ts-config',
-            include: [
-                this.getIbexaVendorPath('*/src/bundle/**/*'),
-            ],
+            include: this.getVendorPaths('*/src/bundle/**/*'),
             exclude: [
-                this.getIbexaVendorPath('**/node_modules/**/*'),
-                this.getIbexaVendorPath('**/vendors/**/*'),
-                this.getIbexaVendorPath('**/vendor/**/*'),
+                ...this.getVendorPaths('**/node_modules/**/*'),
+                ...this.getVendorPaths('**/vendors/**/*'),
+                ...this.getVendorPaths('**/vendor/**/*'),
+                ...this.getShadowedExcludes((filename, namespace) => this.getIbexaVendorPath(filename, false, namespace)),
             ],
             compilerOptions: await this.getCompilerOptions(),
         };

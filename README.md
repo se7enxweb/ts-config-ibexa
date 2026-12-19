@@ -1,3 +1,24 @@
+Ibexa TypeScript Config — Exponential fork
+
+This is the Exponential fork of [ibexa/ts-config-ibexa](https://github.com/ibexa/ts-config-ibexa), maintained by 7x (se7enxweb) for Exponential Platform DXP 6.x. It keeps the package name `@ibexa/ts-config` and the `ibexa-generate-tsconfig` command, so generated files still extend `@ibexa/ts-config` and nothing else in a project changes.
+
+What the fork changes:
+
+- The bundles are looked up in `vendor/se7enxweb/` first and in `vendor/ibexa/` second. Exponential installs its forks of the Ibexa packages under `vendor/se7enxweb/`; an upstream install, with only `vendor/ibexa/`, gets exactly what upstream generates.
+- This covers every path the generator writes or reads: the fallback search for `ibexa.config.setup.js` when `var/encore/ibexa.config.setup.js` is missing, `include` and `exclude`, the global declarations, the packages shipped in the bundles' `vendors/` directories and the `@types` directory of `admin-ui-assets` (`typeRoots`).
+- A package present in both (for example `vendor/ibexa/admin-ui` kept as a link to `vendor/se7enxweb/admin-ui`) is read from `vendor/se7enxweb/` once; its `vendor/ibexa/` copy is excluded. Packages that only exist in `vendor/ibexa/` stay in.
+- A standalone bundle never fetches the upstream `ibexa/admin-ui-assets` (or `ibexa/headless-assets`) into `node_modules/.cache` when `vendor/se7enxweb/admin-ui-assets` is installed or the bundle is that fork itself.
+
+Projects use it as a git dependency:
+
+```json
+"@ibexa/ts-config": "https://github.com/se7enxweb/ts-config-ibexa#2.x"
+```
+
+Tests: `yarn test` (Prettier, ESLint and the unit tests in `tests/`, run with `node --test`).
+
+---
+
 Ibexa TypeScript Config
 
 ## Generating aliases for project repository

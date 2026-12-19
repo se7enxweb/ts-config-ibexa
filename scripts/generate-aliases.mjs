@@ -22,7 +22,21 @@ const getAliasesList = async () => {
     const projectPath = getArg('--project-path') ?? cwd;
     const designSystemPath = getArg('--design-system-path');
     const relativeTo = getArg('--relative-to');
-    const configSetupFiles = fs.globSync('./vendor/ibexa/**/encore/ibexa.config.setup.js', { cwd: projectPath });
+    // vendor/se7enxweb (Exponential) first, then vendor/ibexa; a file reached twice through a link is read once.
+    const seenRealPaths = new Set();
+    const configSetupFiles = ['se7enxweb', 'ibexa']
+        .flatMap((namespace) => fs.globSync(`./vendor/${namespace}/**/encore/ibexa.config.setup.js`, { cwd: projectPath }).toSorted())
+        .filter((filePath) => {
+            const realPath = fs.realpathSync(path.resolve(projectPath, filePath));
+
+            if (seenRealPaths.has(realPath)) {
+                return false;
+            }
+
+            seenRealPaths.add(realPath);
+
+            return true;
+        });
     const aliasesListUnsorted = {};
     const EncoreMockup = {
         addAliases: (aliases) => {
