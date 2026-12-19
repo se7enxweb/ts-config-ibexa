@@ -1,11 +1,11 @@
 {
   "name": "@ibexa/ts-config",
-  "description": "Default Ibexa TypeScript configuration",
+  "description": "Default Ibexa TypeScript configuration (Exponential fork: reads vendor/se7enxweb before vendor/ibexa)",
   "version": "2.0.1",
   "keywords": [],
   "main": "./tsconfig.json",
   "browser": "./tsconfig.json",
-  "repository": "git://github.com/ibexa/ts-config-ibexa",
+  "repository": "git://github.com/se7enxweb/ts-config-ibexa",
   "license": "GPL-2.0",
   "prettier": "@ibexa/eslint-config/prettier",
   "exports": {
@@ -37,10 +37,11 @@
     "glob": "^11.0.2"
   },
   "scripts": {
-    "test": "yarn prettier-test && yarn eslint-test",
+    "test": "yarn prettier-test && yarn eslint-test && yarn unit-test",
     "fix": "yarn prettier-test --write && yarn eslint-test --fix",
-    "eslint-test": "eslint \"./scripts/*.mjs\"",
-    "prettier-test": "yarn prettier \"./scripts/*.mjs\" --check"
+    "eslint-test": "eslint \"./scripts/*.mjs\" \"./src/*.mjs\" \"./tests/*.mjs\"",
+    "prettier-test": "yarn prettier \"./scripts/*.mjs\" --check",
+    "unit-test": "node --test \"tests/*.test.mjs\""
   },
   "packageManager": "yarn@1.22.22"
 }

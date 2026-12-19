@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Generates tsconfig.json files for all Ibexa packages in vendor/ibexa/
+ * Generates tsconfig.json files for all Ibexa packages in vendor/se7enxweb/ (Exponential) or vendor/ibexa/
  *
  * Usage:
  *   node generate-packages-tsconfig.mjs [options]
@@ -43,7 +43,10 @@ function resolveVendorIbexaDir(rootDir) {
     const composer = JSON.parse(readFileSync(composerJsonPath, 'utf-8'));
     const vendorDir = composer.config?.['vendor-dir'] || 'vendor';
 
-    return join(rootDir, vendorDir, 'ibexa');
+    // Exponential installs the bundles under vendor/se7enxweb; upstream installs use vendor/ibexa.
+    const exponentialDir = join(rootDir, vendorDir, 'se7enxweb');
+
+    return existsSync(exponentialDir) ? exponentialDir : join(rootDir, vendorDir, 'ibexa');
 }
 
 function parseCliArguments() {
@@ -73,7 +76,7 @@ function parseJsonWithComments(filePath) {
 }
 
 function isIbexaPackagePath(target) {
-    return target.match(/^\.\/vendor\/ibexa\/([^/]+)\/(.*)$/);
+    return target.match(/^\.\/vendor\/(?:se7enxweb|ibexa)\/([^/]+)\/(.*)$/);
 }
 
 function isSelfReference(targetPackage, currentPackage) {
